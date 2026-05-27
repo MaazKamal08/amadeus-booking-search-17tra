@@ -1,0 +1,348 @@
+{
+  "name": "Amadeus Flight & Hotel Booking - Complete",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "amadeus-search",
+        "method": "POST",
+        "responseMode": "responseNode"
+      },
+      "id": "webhook_node",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.body.type || $json.type }}",
+              "operation": "isNotEmpty"
+            }
+          ]
+        }
+      },
+      "id": "validate_input",
+      "name": "Validate Input",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={ \"error\": \"Invalid request. Please provide 'type' (flight/hotel) and required parameters.\", \"status\": \"error\" }",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "error_response",
+      "name": "Error Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        680,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://test.api.amadeus.com/v1/security/oauth2/token",
+        "method": "POST",
+        "sendBody": true,
+        "contentType": "form-urlencoded",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "grant_type",
+              "value": "client_credentials"
+            },
+            {
+              "name": "client_id",
+              "value": "aNYXeNAvrCIal2odcG2aKexG3V2TAm0w"
+            },
+            {
+              "name": "client_secret",
+              "value": "yMhKcfPDHA5CQ54V"
+            }
+          ]
+        }
+      },
+      "id": "get_oauth_token",
+      "name": "Get OAuth Token",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [
+        680,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={ \"error\": \"Authentication failed. Please check API credentials.\", \"status\": \"error\" }",
+        "options": {
+          "responseCode": 500
+        }
+      },
+      "id": "auth_error_response",
+      "name": "Auth Error Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        900,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "dataType": "string",
+        "value1": "={{ $json.body.type || $json.type }}",
+        "rules": {
+          "rules": [
+            {
+              "value2": "flight",
+              "output": 0
+            },
+            {
+              "value2": "hotel",
+              "output": 1
+            }
+          ]
+        },
+        "fallbackOutput": 2
+      },
+      "id": "route_request",
+      "name": "Route Request",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 1,
+      "position": [
+        900,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://test.api.amadeus.com/v2/shopping/flight-offers?originLocationCode={{ $node.Webhook.json.body?.origin || $node.Webhook.json.origin }}&destinationLocationCode={{ $node.Webhook.json.body?.destination || $node.Webhook.json.destination }}&departureDate={{ $node.Webhook.json.body?.departureDate || $node.Webhook.json.departureDate }}&adults={{ $node.Webhook.json.body?.adults || $node.Webhook.json.adults || '1' }}",
+        "method": "GET",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $node[\"Get OAuth Token\"].json.access_token }}"
+            }
+          ]
+        }
+      },
+      "id": "flight_search",
+      "name": "Flight Search",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [
+        1120,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://test.api.amadeus.com/v3/shopping/hotel-offers?cityCode={{ $node.Webhook.json.body?.cityCode || $node.Webhook.json.cityCode }}&checkInDate={{ $node.Webhook.json.body?.checkInDate || $node.Webhook.json.checkInDate }}&checkOutDate={{ $node.Webhook.json.body?.checkOutDate || $node.Webhook.json.checkOutDate }}&adults={{ $node.Webhook.json.body?.adults || $node.Webhook.json.adults || '1' }}",
+        "method": "GET",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $node[\"Get OAuth Token\"].json.access_token }}"
+            }
+          ]
+        }
+      },
+      "id": "hotel_search",
+      "name": "Hotel Search",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [
+        1120,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={ \"error\": \"Invalid request type. Use 'flight' or 'hotel'.\", \"status\": \"error\" }",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "invalid_type_response",
+      "name": "Invalid Type Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        1120,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const results = $input.item.json;\n\nif (results.errors) {\n  return {\n    json: {\n      status: \"error\",\n      error: results.errors[0].detail || \"Flight search failed\",\n      errors: results.errors\n    }\n  };\n}\n\nif (!results.data || results.data.length === 0) {\n  return {\n    json: {\n      status: \"success\",\n      type: \"flight\",\n      count: 0,\n      message: \"No flights found\",\n      data: []\n    }\n  };\n}\n\nconst formattedFlights = results.data.slice(0, 10).map(offer => {\n  const outbound = offer.itineraries[0];\n  const inbound = offer.itineraries[1] || null;\n  \n  return {\n    id: offer.id,\n    price: {\n      total: offer.price.total,\n      currency: offer.price.currency\n    },\n    outbound: {\n      departure: {\n        airport: outbound.segments[0].departure.iataCode,\n        time: outbound.segments[0].departure.at\n      },\n      arrival: {\n        airport: outbound.segments[outbound.segments.length - 1].arrival.iataCode,\n        time: outbound.segments[outbound.segments.length - 1].arrival.at\n      },\n      duration: outbound.duration,\n      stops: outbound.segments.length - 1\n    },\n    inbound: inbound ? {\n      departure: {\n        airport: inbound.segments[0].departure.iataCode,\n        time: inbound.segments[0].departure.at\n      },\n      arrival: {\n        airport: inbound.segments[inbound.segments.length - 1].arrival.iataCode,\n        time: inbound.segments[inbound.segments.length - 1].arrival.at\n      },\n      duration: inbound.duration,\n      stops: inbound.segments.length - 1\n    } : null,\n    airline: offer.validatingAirlineCodes[0],\n    seats: offer.numberOfBookableSeats\n  };\n});\n\nreturn {\n  json: {\n    status: \"success\",\n    type: \"flight\",\n    count: formattedFlights.length,\n    data: formattedFlights\n  }\n};"
+      },
+      "id": "format_flight_results",
+      "name": "Format Flight Results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        1340,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const results = $input.item.json;\n\nif (results.errors) {\n  return {\n    json: {\n      status: \"error\",\n      error: results.errors[0].detail || \"Hotel search failed\",\n      errors: results.errors\n    }\n  };\n}\n\nif (!results.data || results.data.length === 0) {\n  return {\n    json: {\n      status: \"success\",\n      type: \"hotel\",\n      count: 0,\n      message: \"No hotels found\",\n      data: []\n    }\n  };\n}\n\nconst formattedHotels = results.data.slice(0, 10).map(hotel => {\n  const offer = hotel.offers[0];\n  \n  return {\n    hotelId: hotel.hotel.hotelId,\n    name: hotel.hotel.name,\n    rating: hotel.hotel.rating || \"N/A\",\n    location: {\n      latitude: hotel.hotel.latitude,\n      longitude: hotel.hotel.longitude\n    },\n    offer: {\n      id: offer.id,\n      checkIn: offer.checkInDate,\n      checkOut: offer.checkOutDate,\n      roomType: offer.room.type,\n      guests: offer.guests.adults,\n      price: {\n        total: offer.price.total,\n        currency: offer.price.currency\n      }\n    },\n    available: hotel.available\n  };\n});\n\nreturn {\n  json: {\n    status: \"success\",\n    type: \"hotel\",\n    count: formattedHotels.length,\n    data: formattedHotels\n  }\n};"
+      },
+      "id": "format_hotel_results",
+      "name": "Format Hotel Results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        1340,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}"
+      },
+      "id": "success_response",
+      "name": "Success Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        1560,
+        -60
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Input": {
+      "main": [
+        [
+          {
+            "node": "Get OAuth Token",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Error Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get OAuth Token": {
+      "main": [
+        [
+          {
+            "node": "Route Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Request": {
+      "main": [
+        [
+          {
+            "node": "Flight Search",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Hotel Search",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Invalid Type Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Flight Search": {
+      "main": [
+        [
+          {
+            "node": "Format Flight Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hotel Search": {
+      "main": [
+        [
+          {
+            "node": "Format Hotel Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Flight Results": {
+      "main": [
+        [
+          {
+            "node": "Success Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Hotel Results": {
+      "main": [
+        [
+          {
+            "node": "Success Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {},
+  "tags": []
+}
